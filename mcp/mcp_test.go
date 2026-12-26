@@ -2536,6 +2536,67 @@ func TestComplete(t *testing.T) {
 	}
 }
 
+// TestCompleteMaxValues verifies that a completion result holds at most the
+// 100 values the spec allows, and says that there are more when the
+// handler's values were cut.
+func TestCompleteMaxValues(t *testing.T) {
+	values := func(n int) []string {
+		var vs []string
+		for i := range n {
+			vs = append(vs, fmt.Sprintf("value%d", i))
+		}
+		return vs
+	}
+	tests := []struct {
+		name string
+		in   CompletionResultDetails
+		want CompletionResultDetails
+	}{
+		{
+			name: "at limit",
+			in:   CompletionResultDetails{Values: values(100)},
+			want: CompletionResultDetails{Values: values(100)},
+		},
+		{
+			name: "over limit",
+			in:   CompletionResultDetails{Values: values(150)},
+			want: CompletionResultDetails{Values: values(100), Total: 150, HasMore: true},
+		},
+		{
+			name: "over limit with total",
+			in:   CompletionResultDetails{Values: values(150), Total: 500},
+			want: CompletionResultDetails{Values: values(100), Total: 500, HasMore: true},
+		},
+		{
+			name: "over limit with more",
+			in:   CompletionResultDetails{Values: values(150), HasMore: true},
+			want: CompletionResultDetails{Values: values(100), HasMore: true},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := NewServer(testImpl, &ServerOptions{
+				CompletionHandler: func(context.Context, *CompleteRequest) (*CompleteResult, error) {
+					return &CompleteResult{Completion: test.in}, nil
+				},
+			})
+			cs, _, cleanup := basicClientServerConnection(t, nil, server, nil)
+			defer cleanup()
+
+			result, err := cs.Complete(context.Background(), &CompleteParams{
+				Argument: CompleteParamsArgument{Name: "language"},
+				Ref:      &CompleteReference{Type: "ref/prompt", Name: "code_review"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(test.want, result.Completion); diff != "" {
+				t.Errorf("Complete() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // TestGetPromptRequiresDeclaredArguments verifies that prompts/get answers
 // -32602 when an argument the prompt declares as required is missing, as the
 // spec asks, and still calls the handler when only optional ones are missing.

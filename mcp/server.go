@@ -112,6 +112,10 @@ type ServerOptions struct {
 	// If non-nil, called when "notifications/progress" is received.
 	ProgressNotificationHandler func(context.Context, *ProgressNotificationServerRequest)
 	// If non-nil, called when "completion/complete" is received.
+	//
+	// The spec allows at most 100 values in a completion result. If the
+	// handler returns more, the server sends the first 100 and sets HasMore,
+	// and sets Total to the number of values if the handler set neither.
 	CompletionHandler func(context.Context, *CompleteRequest) (*CompleteResult, error)
 	// If non-zero, defines an interval for regular "ping" requests.
 	// If the peer fails to respond to pings originating from the keepalive check,
@@ -751,8 +755,23 @@ func (s *Server) complete(ctx context.Context, req *CompleteRequest) (*CompleteR
 		res2.Completion.Values = []string{} // avoid "null"
 		res = &res2
 	}
+	// The spec allows at most 100 values per result.
+	if err == nil && len(res.Completion.Values) > maxCompletionValues {
+		res2 := *res
+		c := &res2.Completion
+		if c.Total == 0 && !c.HasMore {
+			c.Total = len(c.Values)
+		}
+		c.Values = c.Values[:maxCompletionValues]
+		c.HasMore = true
+		res = &res2
+	}
 	return res, err
 }
+
+// maxCompletionValues is the largest number of values a completion/complete
+// result may hold.
+const maxCompletionValues = 100
 
 // Map from notification name to a function creating its corresponding Params.
 // We need to create a fresh one each time to add the jsonrpc ID. See
